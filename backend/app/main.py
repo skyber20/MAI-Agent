@@ -11,7 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import get_settings
 from app.db import engine
 from app.hermes_client import hermes_manager
-from app.mcp_tools import mcp
+from app.demo_access import router as auth_router
+from app.restricted_mcp import mcp
 from app.routers import chat
 from app.telegram_service import telegram_service
 
@@ -48,6 +49,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 app.include_router(chat.router)
+app.include_router(auth_router)
 
 
 @app.get("/health", tags=["system"])

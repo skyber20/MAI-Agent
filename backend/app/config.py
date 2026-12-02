@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     app_name: str = "MAI-Agent Backend"
     app_env: str = "development"
     database_url: str = Field(
-        default="postgresql+psycopg://mai_agent:***@localhost:5432/mai_backend"
+        default="postgresql+psycopg://mai_agent:change_me@localhost:5432/mai_backend"
     )
     acp_transport: str = "stdio"
     hermes_command: str = "hermes-acp"

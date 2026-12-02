@@ -1,0 +1,87 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  JwtIssuer:
+    Type: String
+  JwtAudience:
+    Type: String
+Resources:
+  AgentApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Auth:
+        DefaultAuthorizer: AgentJwt
+        Authorizers:
+          AgentJwt:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Ref JwtIssuer
+              audience:
+                - !Ref JwtAudience
+            AuthorizationScopes:
+              - agent/tools
+  Principals:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: subject
+          AttributeType: S
+      KeySchema:
+        - AttributeName: subject
+          KeyType: HASH
+  Results:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: campaign_id
+          AttributeType: S
+        - AttributeName: candidate_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: campaign_id
+          KeyType: HASH
+        - AttributeName: candidate_id
+          KeyType: RANGE
+  AgentToolsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .aws-sam/agent-tools.zip
+      Handler: lambda_function.lambda_handler
+      Runtime: python3.12
+      Timeout: 5
+      Environment:
+        Variables:
+          JWT_ISSUER: !Ref JwtIssuer
+          PRINCIPALS_TABLE: !Ref Principals
+          RESULTS_TABLE: !Ref Results
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource:
+                - !GetAtt Principals.Arn
+                - !GetAtt Results.Arn
+      Events:
+        ListTools:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AgentApi
+            Path: /tools
+            Method: GET
+            PayloadFormatVersion: '2.0'
+        CallTool:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AgentApi
+            Path: /tools/call
+            Method: POST
+            PayloadFormatVersion: '2.0'
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${AgentApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  PrincipalsTable:
+    Value: !Ref Principals
+  ResultsTable:
+    Value: !Ref Results

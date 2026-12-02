@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Локальный тест приёмной комиссии</title>
+<style>
+body { max-width: 46rem; margin: 3rem auto; padding: 0 1rem; font: 1rem system-ui; }
+form, section { margin-block: 1rem; }
+label { display: block; margin-block: .6rem; }
+button, select, input, textarea { font: inherit; }
+pre { padding: 1rem; background: #eef2f6; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<h1>Проверка доступа к инструментам</h1>
+<form id="login">
+  <label>Тестовая учётная запись
+    <select name="username">
+      <option value="alice">alice · абитуриент A</option>
+      <option value="bob">bob · абитуриент B</option>
+      <option value="staff">staff · сотрудник</option>
+      <option value="admin">admin · администратор</option>
+    </select>
+  </label>
+  <label>Пароль для стенда <input name="password" type="password" value="local-demo"></label>
+  <button>Войти</button>
+  <button id="logout" type="button" disabled>Выйти</button>
+</form>
+<form id="tools">
+  <button id="list" type="button" disabled>Показать доступные инструменты</button>
+  <label>Инструмент <input name="tool" list="available" value="get_my_ege_results" required></label>
+  <datalist id="available"></datalist>
+  <label>Аргументы JSON <textarea name="args" rows="2">{}</textarea></label>
+  <button id="call" disabled>Вызвать инструмент</button>
+</form>
+<pre id="result" aria-live="polite">Войдите под тестовой учётной записью.</pre>
+<script>
+const login = document.querySelector('#login');
+const tools = document.querySelector('#tools');
+const list = document.querySelector('#list');
+const call = document.querySelector('#call');
+const logout = document.querySelector('#logout');
+const output = document.querySelector('#result');
+const available = document.querySelector('#available');
+let token = '';
+let chat = '';
+
+async function request(path, method = 'GET', body) {
+  const headers = token ? { Authorization: 'Bearer ' + token } : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, { method, headers, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(response.status + ' ' + data.error);
+  return data;
+}
+
+function show(data) {
+  output.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+}
+function setActive(active) {
+  for (const button of [list, call, logout]) button.disabled = !active;
+}
+async function refreshTools() {
+  const data = await request('/chats/' + chat + '/tools');
+  available.replaceChildren(...data.tools.map(tool => new Option(tool.name)));
+  return data;
+}
+login.addEventListener('submit', async event => {
+  event.preventDefault();
+  setActive(false);
+  try {
+    if (token) await request('/logout', 'POST');
+    token = '';
+    const data = await request('/login', 'POST', Object.fromEntries(new FormData(login)));
+    token = data.token;
+    chat = (await request('/chats', 'POST')).chat_id;
+    setActive(true);
+    show({ role: data.role, ...(await refreshTools()) });
+  } catch (error) { show(error.message); }
+});
+list.onclick = async () => {
+  try { show(await refreshTools()); } catch (error) { show(error.message); }
+};
+tools.addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const data = new FormData(tools);
+    show(await request('/chats/' + chat + '/tools/call', 'POST', {
+      name: data.get('tool'), arguments: JSON.parse(data.get('args')),
+    }));
+  } catch (error) { show(error.message); }
+});
+logout.onclick = async () => {
+  try {
+    show(await request('/logout', 'POST'));
+    token = '';
+    chat = '';
+    setActive(false);
+  } catch (error) { show(error.message); }
+};
+</script>

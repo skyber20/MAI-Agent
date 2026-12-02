@@ -1,5 +1,3 @@
-// Минимальное API MAI Agent: только сессии агента. Без токенов и JWT.
-
 export class ApiError extends Error {
   readonly status: number;
 
@@ -11,6 +9,8 @@ export class ApiError extends Error {
 
 const apiFetch = async (path: string, init?: RequestInit): Promise<Response> => {
   const headers = new Headers(init?.headers);
+  const token = sessionStorage.getItem("mai-agent.token");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (!(init?.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
@@ -87,3 +87,10 @@ export function requestErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) return error.message;
   return fallback;
 }
+
+export const signIn = (username: string, password: string) =>
+  apiRequest<{ token: string; role: string }>("/auth/login", {
+    method: "POST", body: JSON.stringify({ username, password })
+  });
+
+export const signOut = () => apiFetch("/auth/logout", { method: "POST" });

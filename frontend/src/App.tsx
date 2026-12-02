@@ -6,7 +6,9 @@ import {
   deleteChatSession,
   getChatMessages,
   requestErrorMessage,
-  sendChatMessage
+  sendChatMessage,
+  signIn,
+  signOut
 } from "./api";
 import type { ChatMessage, ImagePayload, WebSession } from "./api";
 import { AssistantWorkspace } from "./AssistantWorkspace";
@@ -20,7 +22,7 @@ const activeKey = "mai-agent.active-session";
 
 function readStoredSessions(): WebSession[] {
   try {
-    const raw = window.localStorage.getItem(sessionsKey);
+    const raw = window.sessionStorage.getItem(sessionsKey);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
     return parsed
@@ -40,20 +42,20 @@ function readStoredSessions(): WebSession[] {
 
 function storeSessions(sessions: WebSession[], activeId: string | null) {
   try {
-    window.localStorage.setItem(sessionsKey, JSON.stringify(sessions));
-    if (activeId) window.localStorage.setItem(activeKey, activeId);
-    else window.localStorage.removeItem(activeKey);
+    window.sessionStorage.setItem(sessionsKey, JSON.stringify(sessions));
+    if (activeId) window.sessionStorage.setItem(activeKey, activeId);
+    else window.sessionStorage.removeItem(activeKey);
   } catch {
     // Storage is optional: the page keeps its in-memory session list.
   }
 }
 
-export function App() {
+function AgentChat() {
   const [sessions, setSessions] = useState<WebSession[]>(readStoredSessions);
   const [activeId, setActiveId] = useState<string | null>(() => {
     const stored = readStoredSessions();
     try {
-      const active = window.localStorage.getItem(activeKey);
+      const active = window.sessionStorage.getItem(activeKey);
       return active && stored.some((session) => session.id === active)
         ? active
         : stored[0]?.id ?? null;
@@ -231,4 +233,56 @@ export function App() {
       />
     </ChatShell>
   );
+}
+
+export function App() {
+  const [role, setRole] = useState(() => sessionStorage.getItem("mai-agent.role"));
+  const [error, setError] = useState("");
+
+  async function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const session = await signIn(String(form.get("username")), String(form.get("password")));
+      storeSessions([], null);
+      sessionStorage.setItem("mai-agent.token", session.token);
+      sessionStorage.setItem("mai-agent.role", session.role);
+      setError("");
+      setRole(session.role);
+    } catch (failure) {
+      setError(requestErrorMessage(failure, "Sign-in failed"));
+    }
+  }
+
+  async function logout() {
+    try {
+      await signOut();
+    } catch (failure) {
+      if (!(failure instanceof Error && "status" in failure && failure.status === 401)) {
+        setError(requestErrorMessage(failure, "Sign-out failed"));
+        return;
+      }
+    }
+    sessionStorage.removeItem("mai-agent.token");
+    sessionStorage.removeItem("mai-agent.role");
+    storeSessions([], null);
+    setRole(null);
+    setError("");
+  }
+
+  if (role) return <>
+    <div><button type="button" onClick={logout}>Sign out ({role})</button></div>
+    {error && <p role="alert">{error}</p>}
+    <AgentChat />
+  </>;
+
+  return <main>
+    <h1>MAI Agent</h1>
+    <form onSubmit={login}>
+      <label>Account <input name="username" autoComplete="username" required /></label>
+      <label>Password <input name="password" type="password" autoComplete="current-password" required /></label>
+      <button>Sign in</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+  </main>;
 }

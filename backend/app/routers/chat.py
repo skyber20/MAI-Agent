@@ -1,22 +1,16 @@
-"""Chat transport: sessionless, no authentication.
-
-The client identifies itself solely by the session UUID it obtains from
-``POST /chat/sessions`` (web) — or, for Telegram, the backend maps the chat
-id to a session internally. The transcript is owned by Hermes and is served
-back through the ACP ``session/load`` replay.
-"""
-
 import base64
 import binascii
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 from uuid import UUID
 
 from app.config import get_settings
+from app.chat_audit import report_suspicious_request
+from app.agent_tools import ToolError
 from app.db import get_db
+from app.demo_access import authenticated_account, bind_chat, chat_access, require_chat, web_token
 from app.hermes_client import HermesUnavailableError, hermes_manager, with_image_instruction
 from app.models import AgentSession
 
@@ -59,25 +53,19 @@ def _session_dict(session: AgentSession) -> dict[str, object]:
 
 @router.post("/sessions", status_code=status.HTTP_201_CREATED)
 async def create_session(
-    payload: SessionCreate, db: Session = Depends(get_db)
+    payload: SessionCreate, db: Session = Depends(get_db), token: str = Depends(web_token)
 ) -> dict[str, object]:
-    if payload.source == "telegram" and payload.external_id:
-        # Telegram chat id maps to exactly one session.
-        existing = db.scalar(
-            select(AgentSession).where(
-                AgentSession.source == "telegram",
-                AgentSession.external_id == payload.external_id,
-            )
-        )
-        if existing is not None:
-            return _session_dict(existing)
+    if payload.source != "web" or payload.external_id is not None:
+        raise HTTPException(400, "invalid_chat_source")
     session = AgentSession(source=payload.source, external_id=payload.external_id)
     db.add(session)
     db.commit()
     db.refresh(session)
+    bind_chat(str(session.id), token)
     try:
         session.hermes_session_id = await hermes_manager.start_session(str(session.id))
     except HermesUnavailableError as exc:
+        chat_access.pop(str(session.id), None)
         db.delete(session)
         db.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -86,14 +74,16 @@ async def create_session(
 
 
 @router.get("/sessions/{session_id}")
-def get_session(session_id: UUID, db: Session = Depends(get_db)) -> dict[str, object]:
+def get_session(session_id: UUID, db: Session = Depends(get_db), token: str = Depends(web_token)) -> dict[str, object]:
+    require_chat(session_id, token)
     return _session_dict(_session_or_404(db, session_id))
 
 
 @router.get("/sessions/{session_id}/messages")
 async def list_messages(
-    session_id: UUID, db: Session = Depends(get_db)
+    session_id: UUID, db: Session = Depends(get_db), token: str = Depends(web_token)
 ) -> list[dict[str, object]]:
+    require_chat(session_id, token)
     session = _session_or_404(db, session_id)
     if not session.hermes_session_id:
         return []
@@ -107,11 +97,22 @@ async def list_messages(
 async def send_message(
     session_id: UUID,
     payload: MessageCreate,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db), token: str = Depends(web_token),
 ) -> dict[str, str]:
+    require_chat(session_id, token)
     session = _session_or_404(db, session_id)
     if not session.hermes_session_id:
         raise HTTPException(status_code=409, detail="Hermes session is not initialized")
+
+    try:
+        username, principal, account_id = authenticated_account(token)
+    except ToolError as exc:
+        raise HTTPException(exc.status, exc.code) from None
+    if report_suspicious_request(username, principal, account_id, payload.content):
+        raise HTTPException(
+            status_code=403,
+            detail="Запрос отклонён. Доступ определяется ролью вашей учётной записи.",
+        )
 
     content_blocks = None
     prompt_text = payload.content
@@ -143,12 +144,18 @@ async def send_message(
     db.commit()
     if not response:
         raise HTTPException(status_code=502, detail="Hermes returned an empty response")
+    try:
+        authenticated_account(token)
+    except ToolError as exc:
+        raise HTTPException(exc.status, exc.code) from None
     return {"role": "assistant", "content": response}
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_session(session_id: UUID, db: Session = Depends(get_db)) -> None:
+async def delete_session(session_id: UUID, db: Session = Depends(get_db), token: str = Depends(web_token)) -> None:
+    require_chat(session_id, token)
     session = _session_or_404(db, session_id)
     db.delete(session)
     db.commit()
+    chat_access.pop(str(session_id), None)
     await hermes_manager.close_session(str(session_id))

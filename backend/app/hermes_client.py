@@ -33,6 +33,9 @@ from acp.schema import (
 )
 
 from app.config import get_settings
+from app.demo_access import chat_access
+from app.security_events import active_requests
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
@@ -196,17 +199,21 @@ class HermesClientManager:
                 ),
                 timeout=timeout,
             )
-            # The MCP server is exposed without any user context header:
-            # MCP/SQL data sources are not bound to profiles.
-            mcp_server = HttpMcpServer(
-                name="mai-agent",
-                url=settings.mcp_public_url,
-                headers=[],
-                type="http",
-            )
+            access = chat_access.get(session_id)
+            mcp_servers = []
+            if access is not None:
+                mcp_servers.append(HttpMcpServer(
+                    name="mai-agent",
+                    url=settings.mcp_public_url,
+                    headers=[
+                        {"name": "x-mai-chat", "value": session_id},
+                        {"name": "x-mai-credential", "value": access[1]},
+                    ],
+                    type="http",
+                ))
             if hermes_session_id is None:
                 session = await asyncio.wait_for(
-                    connection.new_session(cwd=str(cwd), mcp_servers=[mcp_server]),
+                    connection.new_session(cwd=str(cwd), mcp_servers=mcp_servers),
                     timeout=timeout,
                 )
                 hermes_session_id = session.session_id
@@ -219,7 +226,7 @@ class HermesClientManager:
                             connection.load_session(
                                 cwd=str(cwd),
                                 session_id=hermes_session_id,
-                                mcp_servers=[mcp_server],
+                                mcp_servers=mcp_servers,
                             ),
                             timeout=timeout,
                         )
@@ -305,6 +312,7 @@ class HermesClientManager:
                         mime_type=content_blocks["mime_type"],
                     )
                 )
+            active_requests[session_id] = uuid4()
             try:
                 response = await asyncio.wait_for(
                     entry.connection.prompt(session_id=entry.session_id, prompt=prompt_blocks),
@@ -321,6 +329,7 @@ class HermesClientManager:
                 )
                 raise HermesUnavailableError(detail) from exc
             finally:
+                active_requests.pop(session_id, None)
                 entry.last_used = monotonic()
             if response.stop_reason == "cancelled":
                 raise HermesUnavailableError("Hermes ACP prompt was cancelled")
