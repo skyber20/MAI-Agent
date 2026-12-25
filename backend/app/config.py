@@ -1,12 +1,16 @@
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     app_name: str = "MAI-Agent Backend"
     app_env: str = "development"
+    demo_alice_password: SecretStr = SecretStr("")
+    demo_bob_password: SecretStr = SecretStr("")
+    demo_staff_password: SecretStr = SecretStr("")
+    demo_admin_password: SecretStr = SecretStr("")
     database_url: str = Field(
         default="postgresql+psycopg://mai_agent:change_me@localhost:5432/mai_backend"
     )

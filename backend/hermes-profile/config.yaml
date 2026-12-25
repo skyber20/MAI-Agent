@@ -48,6 +48,11 @@ auxiliary:
     provider: custom:mai
     reasoning_effort: low
 
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+  provider: ""
+
 platform_toolsets:
   acp:
     - todo

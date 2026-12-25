@@ -67,8 +67,13 @@ class Connection:
 @pytest.mark.parametrize("load_response", [None, LoadSessionResponse()])
 def test_missing_stored_session_reopens(monkeypatch, load_response):
     processes, connections = [], []
+    private = {"DATABASE_URL", "POSTGRES_PASSWORD", "TELEGRAM_BOT_TOKEN",
+               "DEMO_ALICE_PASSWORD", "DEMO_BOB_PASSWORD", "DEMO_STAFF_PASSWORD", "DEMO_ADMIN_PASSWORD"}
+    for key in private:
+        monkeypatch.setenv(key, "test-only")
 
     async def spawn(*args, **kwargs):
+        assert not private.intersection(kwargs["env"])
         process = Process()
         processes.append(process)
         return process

@@ -6,8 +6,9 @@ from fastmcp.exceptions import ToolError as McpToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
 
-from .agent_tools import TOOLS, ToolError, call_tool
+from .agent_tools import ToolError, call_tool
 from .demo_access import log_available_access, mcp_identity, store
+from .security_events import SERVICE_TOOLS as TOOLS
 from .security_events import active_requests, record_denial
 
 LOG = logging.getLogger(__name__)
@@ -35,13 +36,17 @@ class AccessMiddleware(Middleware):
         tool_label = name if name in TOOLS else "unknown"
         try:
             username, current, account_id = identity()
-            if name not in TOOLS:
-                raise ToolError(403, "tool_forbidden")
-            if current.role not in TOOLS[name].roles:
-                chat_id = get_http_headers().get("x-mai-chat", "")
-                record_denial(account_id, "mcp_access_denied", ("tool_forbidden",), active_requests.get(chat_id))
-                raise ToolError(403, "tool_forbidden")
             arguments = context.message.arguments or {}
+            if name not in TOOLS or current.role not in TOOLS[name].roles:
+                denial = "tool_forbidden"
+            elif set(arguments) - set(TOOLS[name].properties):
+                denial = "unexpected_arguments"
+            else:
+                denial = None
+            if denial:
+                chat_id = get_http_headers().get("x-mai-chat", "")
+                record_denial(account_id, "mcp_access_denied", (denial,), active_requests.get(chat_id))
+                raise ToolError(403, denial)
             if set(arguments) != set(TOOLS[name].properties):
                 raise ToolError(400, "invalid_arguments")
             result = await call_next(context)
@@ -62,7 +67,7 @@ mcp = FastMCP("MAI-Agent admissions tools", middleware=[AccessMiddleware()])
 def run(name, arguments):
     try:
         _, current, _ = identity()
-        return call_tool(current, store, {"name": name, "arguments": arguments})
+        return call_tool(current, store, {"name": name, "arguments": arguments}, TOOLS)
     except ToolError as exc:
         LOG.info("mcp status=%d outcome=%s", exc.status, exc.code)
         raise McpToolError(exc.code) from None
@@ -84,3 +89,9 @@ def get_my_ege_results() -> dict:
 def get_campaign_ege_results(candidate_id: str) -> dict:
     """Return one candidate's synthetic EGE status and total score in the signed-in staff or admin account's campaign. Ask for the candidate ID if it is missing."""
     return run("get_campaign_ege_results", {"candidate_id": candidate_id})
+
+
+@mcp.tool
+def get_security_event_summary() -> dict:
+    """Return admin-only counts of suspicious activity and MCP denials over 24 hours, plus current account restrictions. No account data or event details."""
+    return run("get_security_event_summary", {})

@@ -21,7 +21,8 @@ def reset_database():
     Base.metadata.drop_all(bind=engine)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def client():
+    # FastMCP's HTTP session manager can enter its lifespan only once.
     with TestClient(app) as test_client:
         yield test_client

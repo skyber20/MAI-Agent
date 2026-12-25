@@ -2,16 +2,19 @@
 import logging
 import secrets
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from .agent_tools import ToolError, list_tools
 from .config import get_settings
-from .demo_store import DemoStore
-from .security_events import account_access
+from .demo_store import ACCOUNTS, DemoStore
+from .security_events import SERVICE_TOOLS, account_access
 
 router = APIRouter(prefix="/auth")
-store = DemoStore()
-chat_access = {}
+store = DemoStore({
+    name: getattr(get_settings(), f"demo_{name}_password").get_secret_value()
+    for name in ACCOUNTS
+}, lookup=account_access)
+chat_access = store.chats
 LOG = logging.getLogger(__name__)
 
 
@@ -38,7 +41,7 @@ def _web_token(request: Request, *, allow_blocked: bool) -> str:
         raise HTTPException(401, "authentication_required")
     try:
         if allow_blocked:
-            store.authenticate(token)
+            store.authenticate(token, for_logout=True)
         else:
             authenticated_account(token)
     except ToolError as exc:
@@ -47,7 +50,7 @@ def _web_token(request: Request, *, allow_blocked: bool) -> str:
 
 
 @router.post("/login")
-async def login(request: Request):
+async def login(request: Request, response: Response):
     if get_settings().app_env != "development":
         raise HTTPException(404)
     try:
@@ -55,10 +58,12 @@ async def login(request: Request):
         try:
             username, principal, _ = authenticated_account(session["token"])
         except ToolError:
-            store.sessions.pop(session["token"], None)
+            store.revoke(session["token"])
             raise
-        log_available_access("login", username, principal, {tool["name"] for tool in list_tools(principal)})
-        return {**session, "role": principal.role}
+        tools = list_tools(principal, SERVICE_TOOLS)
+        log_available_access("login", username, principal, {tool["name"] for tool in tools})
+        response.headers["Cache-Control"] = "no-store"
+        return session
     except ValueError:
         raise HTTPException(400, "invalid_body") from None
     except ToolError as exc:
@@ -68,15 +73,15 @@ async def login(request: Request):
 @router.post("/logout")
 async def logout(request: Request):
     token = _web_token(request, allow_blocked=True)
-    store.sessions.pop(token, None)
-    for chat_id, access in list(chat_access.items()):
-        if access[0] == token:
-            chat_access.pop(chat_id, None)
+    store.revoke(token)
     return {"logged_out": True}
 
 
 def bind_chat(chat_id, token):
-    chat_access[chat_id] = (token, secrets.token_urlsafe(32))
+    try:
+        store.bind(chat_id, token)
+    except ToolError as exc:
+        raise HTTPException(exc.status, exc.code) from None
 
 
 def require_chat(chat_id, token):
@@ -87,12 +92,10 @@ def require_chat(chat_id, token):
 
 def mcp_identity(chat_id, credential):
     access = chat_access.get(chat_id)
-    if access is None or not secrets.compare_digest(access[1], credential):
+    if access is None or not credential.isascii() or not secrets.compare_digest(access[1], credential):
         raise ToolError(401, "authentication_required")
     return authenticated_account(access[0])
 
 
 def authenticated_account(token):
-    username, _ = store.authenticate(token)
-    account_id, principal = account_access(username)
-    return username, principal, account_id
+    return store.authenticate(token)

@@ -19,7 +19,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 _IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
-class SessionCreate(BaseModel):
+class SessionCreate(BaseModel, extra="forbid"):
     source: str = Field(default="web", pattern="^(web|telegram)$")
     external_id: str | None = Field(default=None, max_length=64)
 
@@ -29,7 +29,7 @@ class ImagePayload(BaseModel):
     mime_type: str = Field(min_length=3, max_length=100)
 
 
-class MessageCreate(BaseModel):
+class MessageCreate(BaseModel, extra="forbid"):
     content: str = Field(min_length=1, max_length=20000)
     image: ImagePayload | None = None
 
@@ -59,9 +59,9 @@ async def create_session(
         raise HTTPException(400, "invalid_chat_source")
     session = AgentSession(source=payload.source, external_id=payload.external_id)
     db.add(session)
-    db.commit()
-    db.refresh(session)
+    db.flush()
     bind_chat(str(session.id), token)
+    db.commit()
     try:
         session.hermes_session_id = await hermes_manager.start_session(str(session.id))
     except HermesUnavailableError as exc:
@@ -70,7 +70,17 @@ async def create_session(
         db.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     db.commit()
+    _check_current_access(session_id=session.id, token=token)
     return _session_dict(session)
+
+
+def _check_current_access(session_id, token):
+    """Recheck the binding and live account after waiting for Hermes."""
+    require_chat(session_id, token)
+    try:
+        return authenticated_account(token)
+    except ToolError as exc:
+        raise HTTPException(exc.status, exc.code) from None
 
 
 @router.get("/sessions/{session_id}")
@@ -88,9 +98,11 @@ async def list_messages(
     if not session.hermes_session_id:
         return []
     try:
-        return await hermes_manager.history(str(session.id), session.hermes_session_id)
+        history = await hermes_manager.history(str(session.id), session.hermes_session_id)
     except HermesUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    _check_current_access(session_id, token)
+    return history
 
 
 @router.post("/sessions/{session_id}/messages")
@@ -144,10 +156,7 @@ async def send_message(
     db.commit()
     if not response:
         raise HTTPException(status_code=502, detail="Hermes returned an empty response")
-    try:
-        authenticated_account(token)
-    except ToolError as exc:
-        raise HTTPException(exc.status, exc.code) from None
+    _check_current_access(session_id, token)
     return {"role": "assistant", "content": response}
 
 

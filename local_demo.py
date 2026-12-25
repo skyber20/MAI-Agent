@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+import os
 import re
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from backend.app.agent_tools import ToolError, call_tool, list_tools
-from backend.app.demo_store import DemoStore
+from backend.app.demo_store import ACCOUNTS, DemoStore
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -49,16 +50,16 @@ class Handler(BaseHTTPRequestHandler):
         scheme, _, token = self.headers.get("Authorization", "").partition(" ")
         if scheme.lower() != "bearer":
             raise ToolError(401, "authentication_required")
-        owner, principal = store.authenticate(token)
+        _, principal, _ = store.authenticate(token)
         if route == ("POST", "/logout"):
-            store.sessions.pop(token)
+            store.revoke(token)
             return 200, {"logged_out": True}
         if route == ("POST", "/chats"):
             chat_id = uuid4().hex
-            store.chats[chat_id] = owner
+            store.bind(chat_id, token)
             return 201, {"chat_id": chat_id}
         match = re.fullmatch(r"/chats/([0-9a-f]{32})/tools(/call)?", self.path)
-        if match is None or store.chats.get(match[1]) != owner:
+        if match is None or store.chats.get(match[1], (None,))[0] != token:
             raise ToolError(404, "chat_not_found")
         if self.command == "GET" and match[2] is None:
             return 200, {"tools": list_tools(principal)}
@@ -87,13 +88,29 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_api()
 
 
+def demo_passwords():
+    # Support plain, URL-safe values in the project's .env without extra dependencies.
+    path = Path(__file__).with_name(".env")
+    values = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            match = re.fullmatch(r"(DEMO_[A-Z]+_PASSWORD)=([A-Za-z0-9_-]+)", line)
+            if match:
+                values[match[1]] = match[2]
+    return {
+        name: os.environ.get(key, values.get(key, ""))
+        for name in ACCOUNTS
+        for key in [f"DEMO_{name.upper()}_PASSWORD"]
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--open", action="store_true", help="open the demo in the default browser")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     with ThreadingHTTPServer((HOST, PORT), Handler) as server:
-        server.store = DemoStore()
+        server.store = DemoStore(demo_passwords())
         url = f"http://{HOST}:{PORT}/"
         print(f"Local admissions demo: {url}", flush=True)
         if args.open:

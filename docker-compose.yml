@@ -23,6 +23,10 @@ services:
       context: ./backend
     environment:
       APP_ENV: ${APP_ENV:-development}
+      DEMO_ALICE_PASSWORD: ${DEMO_ALICE_PASSWORD:-}
+      DEMO_BOB_PASSWORD: ${DEMO_BOB_PASSWORD:-}
+      DEMO_STAFF_PASSWORD: ${DEMO_STAFF_PASSWORD:-}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-mai_agent}:${POSTGRES_PASSWORD:-change_me}@postgres:5432/${POSTGRES_DB:-mai_backend}
       ACP_TRANSPORT: ${ACP_TRANSPORT:-stdio}
       HERMES_COMMAND: ${HERMES_COMMAND:-hermes-acp}
@@ -56,8 +60,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./certs:/app/certs:ro
-      # Hermes session store (state.db) + MEMORY.md: must survive container
-      # recreation so agent sessions and long-term memory persist.
+      # Persist ACP transcripts. Shared memory and user profiles are disabled.
       - hermes_home:/root/.hermes
       - ./backend/hermes-profile/config.yaml:/root/.hermes/config.yaml:ro
       - ./backend/hermes-profile/SOUL.md:/root/.hermes/SOUL.md:ro

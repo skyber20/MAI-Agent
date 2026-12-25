@@ -20,7 +20,7 @@ pre { padding: 1rem; background: #eef2f6; white-space: pre-wrap; overflow-wrap: 
       <option value="admin">admin · администратор</option>
     </select>
   </label>
-  <label>Пароль для стенда <input name="password" type="password" value="local-demo"></label>
+  <label>Пароль учётной записи <input name="password" type="password" required autocomplete="current-password"></label>
   <button>Войти</button>
   <button id="logout" type="button" disabled>Выйти</button>
 </form>
@@ -48,6 +48,7 @@ async function request(path, method = 'GET', body) {
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(path, { method, headers, body: JSON.stringify(body) });
   const data = await response.json();
+  if (response.status === 401) clearSession();
   if (!response.ok) throw new Error(response.status + ' ' + data.error);
   return data;
 }
@@ -58,6 +59,13 @@ function show(data) {
 function setActive(active) {
   for (const button of [list, call, logout]) button.disabled = !active;
 }
+function clearSession() {
+  token = '';
+  chat = '';
+  available.replaceChildren();
+  tools.reset();
+  setActive(false);
+}
 async function refreshTools() {
   const data = await request('/chats/' + chat + '/tools');
   available.replaceChildren(...data.tools.map(tool => new Option(tool.name)));
@@ -67,9 +75,14 @@ login.addEventListener('submit', async event => {
   event.preventDefault();
   setActive(false);
   try {
-    if (token) await request('/logout', 'POST');
-    token = '';
-    const data = await request('/login', 'POST', Object.fromEntries(new FormData(login)));
+    if (token) {
+      try { await request('/logout', 'POST'); }
+      catch (error) { if (token) throw error; }
+    }
+    clearSession();
+    const credentials = Object.fromEntries(new FormData(login));
+    login.elements.namedItem('password').value = '';
+    const data = await request('/login', 'POST', credentials);
     token = data.token;
     chat = (await request('/chats', 'POST')).chat_id;
     setActive(true);
@@ -91,9 +104,7 @@ tools.addEventListener('submit', async event => {
 logout.onclick = async () => {
   try {
     show(await request('/logout', 'POST'));
-    token = '';
-    chat = '';
-    setActive(false);
+    clearSession();
   } catch (error) { show(error.message); }
 };
 </script>

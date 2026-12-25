@@ -1,8 +1,7 @@
-"""Database models for the sessionless MAI-Agent architecture.
+"""Database models for MAI-Agent. Account records live in security_models.
 
 The only unit of user context is an :class:`AgentSession` — a Hermes agent
-session bound to a chat surface (Web or Telegram). There are no user
-accounts, roles or profiles: the conversation transcript and the agent's
+session bound to a chat surface (Web or Telegram). The transcript and the agent's
 long-term memory live in Hermes' own session store (``state.db``),
 referenced by ``AgentSession.hermes_session_id``.
 """

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import distinct, func, select
 
-from .agent_tools import Principal, ToolError
+from .agent_tools import TOOLS, Principal, Tool, ToolError
 from .db import SessionLocal
 from .security_models import AccountRestriction, DemoAccount, SecurityEvent
 
@@ -85,6 +85,34 @@ def export_events():
                 "occurred_at": event.occurred_at.isoformat(),
                 "role_at_event": event.role_at_event, **event.details,
             }))
+
+
+def _security_event_summary(principal, store, arguments):
+    if arguments:
+        raise ToolError(400, "unexpected_arguments")
+    now = datetime.now(timezone.utc)
+    window = timedelta(hours=24)
+    counts = {"suspicious_activity": 0, "mcp_access_denied": 0}
+    with SessionLocal() as db:
+        rows = db.execute(select(SecurityEvent.event_type, func.count()).where(
+            SecurityEvent.occurred_at > now - window,
+            SecurityEvent.occurred_at <= now,
+            SecurityEvent.event_type.in_(counts),
+        ).group_by(SecurityEvent.event_type))
+        counts.update(rows.all())
+        active = db.scalar(select(func.count()).select_from(AccountRestriction).where(
+            AccountRestriction.blocked_until > now,
+        ))
+    return {"window_hours": 24, **counts, "active_restrictions": active}
+
+
+SERVICE_TOOLS = {
+    **TOOLS,
+    "get_security_event_summary": Tool(
+        frozenset({"admin"}), "Aggregate security events and active account restrictions.", {},
+        _security_event_summary,
+    ),
+}
 
 
 if __name__ == "__main__":

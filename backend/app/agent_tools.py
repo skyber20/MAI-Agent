@@ -42,11 +42,7 @@ def valid_id(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) is not None
 
 
-def list_tools(principal):
-    return [tool.definition(name) for name, tool in TOOLS.items() if principal.role in tool.roles]
-
-
-def call_tool(principal, store, body):
+def call_tool(principal, store, body, tools=None):
     if (
         not isinstance(body, dict)
         or set(body) != {"name", "arguments"}
@@ -54,7 +50,7 @@ def call_tool(principal, store, body):
         or not isinstance(body["arguments"], dict)
     ):
         raise ToolError(400, "invalid_body")
-    tool = TOOLS.get(body["name"])
+    tool = (TOOLS if tools is None else tools).get(body["name"])
     if tool is None or principal.role not in tool.roles:
         raise ToolError(403, "tool_forbidden")
     return tool.run(principal, store, body["arguments"])
@@ -98,3 +94,7 @@ TOOLS = {
         _campaign_results,
     ),
 }
+
+
+def list_tools(principal, tools=TOOLS):
+    return [tool.definition(name) for name, tool in tools.items() if principal.role in tool.roles]

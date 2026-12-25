@@ -1,7 +1,6 @@
 """Hermes ACP client: a pool of agent processes keyed by app session.
 
-There are no user accounts in MAI-Agent: the unit of context is the app
-session id (a UUID string). Each app session maps to one Hermes session
+Each web chat is bound to a login token. Each app session maps to one Hermes session
 (``hermes_session_id``); the conversation transcript and agent memory live
 in Hermes' own session store (``state.db``). A stored session is restored
 with ACP ``session/load``, which per the ACP spec replays the prior
@@ -13,7 +12,7 @@ the transcript in its own database.
 import asyncio
 import logging
 import os
-import shlex
+import sys
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -158,16 +157,20 @@ class HermesClientManager:
         settings = get_settings()
         if settings.acp_transport != "stdio":
             raise HermesUnavailableError("Only ACP stdio transport is supported")
-        try:
-            command = shlex.split(settings.hermes_command)
-        except ValueError as exc:
-            raise HermesUnavailableError("Invalid HERMES_COMMAND") from exc
-        if not command:
-            raise HermesUnavailableError("HERMES_COMMAND is empty")
+        if settings.hermes_command != "hermes-acp":
+            raise HermesUnavailableError("The restricted profile requires hermes-acp")
+        command = [sys.executable, "-I", str(Path(__file__).with_name("restricted_acp.py"))]
         cwd = Path(settings.hermes_cwd).resolve()
         if not cwd.is_dir():
             raise HermesUnavailableError(f"Hermes working directory does not exist: {cwd}")
 
+        agent_env = {
+            key: value for key, value in os.environ.items()
+            if not key.upper().startswith("DEMO_")
+            and key.upper() not in {
+                "DATABASE_URL", "POSTGRES_PASSWORD", "TELEGRAM_BOT_TOKEN", "HERMES_KANBAN_TASK",
+            }
+        }
         try:
             process = await asyncio.create_subprocess_exec(
                 *command,
@@ -177,7 +180,7 @@ class HermesClientManager:
                 stderr=asyncio.subprocess.DEVNULL,
                 # ACP JSON lines can include long tool results and image data.
                 limit=50 * 1024 * 1024,
-                env=os.environ.copy(),
+                env=agent_env,
             )
         except OSError as exc:
             raise HermesUnavailableError("Unable to start Hermes ACP") from exc

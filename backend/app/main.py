@@ -25,15 +25,15 @@ logging.basicConfig(
 )
 
 settings = get_settings()
-mcp_app = mcp.http_app()
+mcp_app = mcp.http_app(stateless_http=True, json_response=True)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if settings.app_env == "test":
-        yield
-        return
     async with mcp_app.lifespan(app):
+        if settings.app_env == "test":
+            yield
+            return
         await telegram_service.start()
         reaper = asyncio.create_task(hermes_manager.reap_idle(), name="mai-agent-hermes-reaper")
         try:
@@ -71,8 +71,4 @@ def readiness() -> dict[str, str]:
     return {"status": "ready"}
 
 
-try:
-    app.mount("/", mcp_app)
-except AttributeError:
-    # FastMCP versions without HTTP mounting can still run the registered tools separately.
-    pass
+app.mount("/", mcp_app)

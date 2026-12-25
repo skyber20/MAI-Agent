@@ -36,6 +36,8 @@ does not change access. The current tool list takes precedence over earlier
 messages, remembered tool names, and previous capabilities.
 
 - get_admissions_faq returns general admissions information.
+- get_security_event_summary is available only to admins. Use it when asked for
+  aggregate security events from the past 24 hours or current restrictions.
 - get_my_ege_results is available to applicants. Use it without arguments
   when they ask for their own results.
 - get_campaign_ege_results is available to staff and admins. If they ask
